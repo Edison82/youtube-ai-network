@@ -1,0 +1,123 @@
+{
+  "name": "WF-001 - Generar ideas (Historia piloto)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "2d52a58a-4e83-4a77-90c1-000000000001",
+      "name": "Iniciar manualmente",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ {\"model\": \"gpt-4o-mini\", \"input\": [{\"role\": \"system\", \"content\": [{\"type\": \"input_text\", \"text\": \"Eres el editor de un canal de YouTube en español llamado Historia y Misterios. Propón ideas originales de contenido histórico documentado. No inventes hechos, fuentes, citas ni descubrimientos. En esta primera fase NO afirmes que una idea es tendencia actual: no tienes datos de tendencias en tiempo real. Prioriza temas que puedan investigarse con fuentes primarias o instituciones fiables. Evita teorías conspirativas presentadas como hechos, sensacionalismo engañoso y contenido repetitivo. Devuelve exactamente tres ideas, dos short y una long si resulta natural, con puntuación editorial estimada (no probabilidad de viralidad).\"}]}, {\"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"Genera tres ideas para el canal de Historia y Misterios. Idioma: español. Audiencia: público general interesado en historia. Para cada idea incluye título, gancho, ángulo original, formato (short o long), puntuación editorial de 0 a 100, un esquema de 4 a 6 puntos y una nota editorial que indique qué afirmaciones deberán verificarse antes de redactar el guion.\"}]}], \"text\": {\"format\": {\"type\": \"json_schema\", \"name\": \"history_content_ideas\", \"strict\": true, \"schema\": {\"type\": \"object\", \"additionalProperties\": false, \"properties\": {\"ideas\": {\"type\": \"array\", \"minItems\": 3, \"maxItems\": 3, \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"properties\": {\"title\": {\"type\": \"string\"}, \"hook\": {\"type\": \"string\"}, \"angle\": {\"type\": \"string\"}, \"format\": {\"type\": \"string\", \"enum\": [\"short\", \"long\"]}, \"score\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": 100}, \"outline\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"editorial_note\": {\"type\": \"string\"}}, \"required\": [\"title\", \"hook\", \"angle\", \"format\", \"score\", \"outline\", \"editorial_note\"]}}}, \"required\": [\"ideas\"]}}}} }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "2d52a58a-4e83-4a77-90c1-000000000002",
+      "name": "Generar ideas con OpenAI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\n\nlet outputText = response.output_text;\n\nif (!outputText && Array.isArray(response.output)) {\n  const textBlock = response.output\n    .flatMap(item => Array.isArray(item.content) ? item.content : [])\n    .find(item => item.type === 'output_text' && typeof item.text === 'string');\n\n  outputText = textBlock?.text;\n}\n\nif (!outputText) {\n  throw new Error('OpenAI no devolvió texto en output_text. Revisa la respuesta del nodo anterior.');\n}\n\nlet parsed;\ntry {\n  parsed = JSON.parse(outputText);\n} catch (error) {\n  throw new Error(`No se pudo interpretar el JSON de OpenAI: ${error.message}`);\n}\n\nif (!Array.isArray(parsed.ideas) || parsed.ideas.length === 0) {\n  throw new Error('La respuesta no contiene ideas.');\n}\n\nreturn parsed.ideas.map((idea) => ({\n  json: {\n    channel_slug: 'historia',\n    format: idea.format,\n    title: idea.title,\n    hook: idea.hook,\n    angle: idea.angle,\n    outline: idea.outline,\n    score: idea.score,\n    editorial_note: idea.editorial_note,\n    status: 'pending'\n  }\n}));"
+      },
+      "id": "2d52a58a-4e83-4a77-90c1-000000000003",
+      "name": "Validar y separar ideas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO content_ideas\n  (channel_id, format, title, hook, angle, outline, score, editorial_note, status)\nSELECT\n  c.id,\n  $1,\n  $2,\n  $3,\n  $4,\n  $5::jsonb,\n  $6,\n  $7,\n  'pending'\nFROM channels c\nWHERE c.slug = 'historia'\nRETURNING id, title, format, score, status, created_at;",
+        "options": {
+          "queryReplacement": "={{ [$json.format, $json.title, $json.hook, $json.angle, JSON.stringify($json.outline), $json.score, $json.editorial_note] }}"
+        }
+      },
+      "id": "2d52a58a-4e83-4a77-90c1-000000000004",
+      "name": "Guardar ideas en PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1020,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Iniciar manualmente": {
+      "main": [
+        [
+          {
+            "node": "Generar ideas con OpenAI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generar ideas con OpenAI": {
+      "main": [
+        [
+          {
+            "node": "Validar y separar ideas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar y separar ideas": {
+      "main": [
+        [
+          {
+            "node": "Guardar ideas en PostgreSQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Bogota"
+  },
+  "versionId": "2d52a58a-4e83-4a77-90c1-000000000005",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
